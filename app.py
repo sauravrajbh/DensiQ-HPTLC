@@ -79,4 +79,3 @@ with pd.ExcelWriter(buf, engine="openpyxl") as xw:
 d1, d2 = st.columns(2)
 d1.download_button("Download CSV", main.to_csv(index=False), "DensiQ_results.csv")
 d2.download_button("Download Excel", buf.getvalue(), "DensiQ_results.xlsx")
-
