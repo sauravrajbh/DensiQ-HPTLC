@@ -1,25 +1,6 @@
 import streamlit as st, cv2, numpy as np, pandas as pd, matplotlib.pyplot as plt
 from io import BytesIO
-from densiq import detect_spots, analyze, calibrate
-
-# --- MOVED FUNCTION HERE TO PREVENT IMPORT ERROR ---
-def detect_solvent_front(gray):
-    """Auto-detects the solvent front / pencil line in the top 40% of the image."""
-    h, w = gray.shape
-    roi = gray[:int(h*0.40), :]
-    edges = cv2.Canny(roi, 50, 150, apertureSize=3)
-    lines = cv2.HoughLinesP(edges, 1, np.pi/180, threshold=50, minLineLength=w//4, maxLineGap=20)
-    
-    if lines is not None:
-        y_vals = []
-        for line in lines:
-            x1, y1, x2, y2 = line[0]
-            if abs(y2 - y1) < 10: 
-                y_vals.append(y1)
-        if y_vals:
-            return int(np.median(y_vals))
-    return int(h * 0.15)
-# ---------------------------------------------------
+from densiq import detect_spots, analyze, calibrate, detect_solvent_front
 
 st.set_page_config(page_title="DensiQ", layout="wide")
 st.title("DensiQ: HPTLC densitometry")
@@ -57,8 +38,9 @@ if spots.empty and n_lanes == 0:
     st.warning("No spots detected. Lower the contrast threshold or adjust the settings.")
     st.stop()
     
+# Note: We pass thr into analyze now!
 spots, profiles, results = analyze(ana, spots, y_front, y_origin,
-                                   x_rng[0], x_rng[1], int(n_lanes))
+                                   x_rng[0], x_rng[1], int(n_lanes), thr)
 
 c1, c2 = st.columns(2)
 fig, ax = plt.subplots(figsize=(6, 5))
