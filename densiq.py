@@ -7,45 +7,16 @@ from scipy.stats import linregress
 SPOT_COLS = ["x1", "x2", "y1", "y2", "cx", "cy"]
 
 def detect_spots(gray, y0, y1, x0, x1, thr=50, min_area=60):
-    roi = gray[y0:y1, x0:x1].astype(np.uint8)
-
-    # 1. CLAHE: Stretch contrast
-    clahe = cv2.createCLAHE(clipLimit=4.0, tileGridSize=(8, 8))
-    roi_eq = clahe.apply(roi)
-
-    # 2. ANISOTROPIC BACKGROUND SUBTRACTION
-    # We use a wide blur horizontally (sigmaX) to find the lane background.
-    # We use a TINY blur vertically (sigmaY=3) so we don't smear stacked bands together.
-    lane_w = max(10, int((x1 - x0) / 7))
-    sigmaX = max(15, lane_w)
-    bg = cv2.GaussianBlur(roi_eq, (0, 0), sigmaX=sigmaX, sigmaY=3)
-    diff = cv2.subtract(roi_eq, bg) 
-
-    # 3. Threshold
-    _, mask = cv2.threshold(diff, thr, 255, cv2.THRESH_BINARY)
-
-    # 4. VERTICAL EROSION (The magic step)
-    # This physically eats away 3 pixels from the top and bottom of every blob.
-    # It breaks the thin bridges connecting Lane 6 bands together.
-    mask = cv2.erode(mask, np.ones((3, 1), np.uint8), iterations=1)
-
-    # 5. Cleanup (Merge strictly left-to-right, never top-to-bottom)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, 15), np.uint8)) 
-
+    roi = cv2.GaussianBlur(gray[y0:y1, x0:x1], (5, 5), 0).astype(float)
+    t = roi.min() + thr / 100 * (roi.max() - roi.min())
+    mask = (roi > t).astype(np.uint8) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-
     rows = []
     for c in cnts:
         x, y, bw, bh = cv2.boundingRect(c)
-        # Strict filter to ignore massive edge artifacts
-        if bw * bh >= min_area and bh < (y1 - y0) * 0.8: 
-            pad = 2
-            rows.append(dict(
-                x1=max(0, x + x0 - pad), x2=min(gray.shape[1], x + bw + x0 + pad),
-                y1=max(0, y + y0 - pad), y2=min(gray.shape[0], y + bh + y0 + pad)
-            ))
-
+        if bw * bh >= min_area:
+            rows.append(dict(x1=x + x0, x2=x + bw + x0, y1=y + y0, y2=y + bh + y0))
     d = pd.DataFrame(rows)
     if d.empty:
         return pd.DataFrame(columns=SPOT_COLS)
@@ -109,5 +80,6 @@ def calibrate(results, standards):
     fit = linregress(std.conc, std.area)
     main["conc_calc"] = ((main.area - fit.intercept) / fit.slope).round(2)
     return main, (fit, std)
+
 
 
