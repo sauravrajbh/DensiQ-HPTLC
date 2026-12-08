@@ -55,7 +55,11 @@ st.dataframe(results, use_container_width=True)
 
 st.subheader("Calibration: enter standard concentrations")
 lanes = sorted(profiles.keys())
-ed = st.data_editor(pd.DataFrame({"lane": lanes, "standard_conc": [np.nan] * len(lanes)}),
+if st.session_state.get("lanes_key") != lanes:
+    st.session_state["lanes_key"] = lanes
+    st.session_state["conc_df"] = pd.DataFrame(
+        {"lane": lanes, "standard_conc": [np.nan] * len(lanes)})
+ed = st.data_editor(st.session_state["conc_df"], key="conc_editor",
                     disabled=["lane"], hide_index=True)
 standards = {int(r.lane): float(r.standard_conc) for r in ed.itertuples() if pd.notna(r.standard_conc)}
 main, cal = calibrate(results, standards)
