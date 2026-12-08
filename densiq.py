@@ -2,29 +2,28 @@ import cv2, numpy as np, pandas as pd
 from sklearn.cluster import DBSCAN
 from scipy.signal import find_peaks, savgol_filter, peak_widths
 from scipy.integrate import trapezoid
+from scipy.stats import linregress
 from scipy.ndimage import grey_opening
 
-SPOT_COLS = ["x1", "x2", "y1", "y2", "cx", "cy"]
+SPOT_COLS = ["x1", "x2", "y1", "y2", "cx", "cy", "lane"]
 
 def detect_spots(gray, y0, y1, x0, x1, thr=50, min_area=60):
-    # 1. Extract ROI
     roi = gray[y0:y1, x0:x1].astype(np.uint8)
 
-    # 2. CLAHE: Stretch contrast so faint spots become highly visible
+    # 1. CLAHE: Stretch contrast so faint spots become highly visible
     clahe = cv2.createCLAHE(clipLimit=4.0, tileGridSize=(8, 8))
     roi_eq = clahe.apply(roi)
 
-    # 3. Background Subtraction
+    # 2. Background Subtraction
     lane_w = max(10, int((x1 - x0) / 7))
     sigma = max(15, lane_w)
     bg = cv2.GaussianBlur(roi_eq, (0, 0), sigmaX=sigma, sigmaY=sigma)
     diff = cv2.subtract(roi_eq, bg) 
 
-    # 4. Threshold
+    # 3. Threshold
     _, mask = cv2.threshold(diff, thr, 255, cv2.THRESH_BINARY)
 
-    # 5. Cleanup & Merge broken bands STRICTLY HORIZONTALLY
-    # This is where we force it NOT to merge vertically!
+    # 4. Cleanup & Merge broken bands STRICTLY HORIZONTALLY
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((1, 15), np.uint8)) 
 
@@ -46,6 +45,21 @@ def detect_spots(gray, y0, y1, x0, x1, thr=50, min_area=60):
     d["cx"] = (d.x1 + d.x2) / 2
     d["cy"] = (d.y1 + d.y2) / 2
     return d.sort_values("cx").reset_index(drop=True)
+
+def detect_solvent_front(gray):
+    h, w = gray.shape
+    roi = gray[:int(h*0.40), :]
+    edges = cv2.Canny(roi, 50, 150, apertureSize=3)
+    lines = cv2.HoughLinesP(edges, 1, np.pi/180, threshold=50, minLineLength=w//4, maxLineGap=20)
+    if lines is not None:
+        y_vals = []
+        for line in lines:
+            x1, y1, x2, y2 = line[0]
+            if abs(y2 - y1) < 10: 
+                y_vals.append(y1)
+        if y_vals:
+            return int(np.median(y_vals))
+    return int(h * 0.15)
 
 def analyze(gray, spots, y_front, y_origin, x0=0, x1=1, n_lanes=0, thr=50):
     spots = spots.copy()
@@ -72,11 +86,11 @@ def analyze(gray, spots, y_front, y_origin, x0=0, x1=1, n_lanes=0, thr=50):
         xr = max(xr, xl + 1)
         prof = gray[int(y_front):int(y_origin), xl:xr].astype(float).mean(axis=1)
         
-        # 1. LIGHTER SMOOTHING (So we don't erase the gaps between bands)
+        # LIGHTER SMOOTHING
         if len(prof) > 5:
             prof = savgol_filter(prof, 5, 2)
             
-        # 2. SMALLER BASELINE WINDOW (So it follows the tight valleys)
+        # SMALLER BASELINE WINDOW
         baseline = grey_opening(prof, size=15)
         prof = np.clip(prof - baseline, 0, None)
         profiles[lane] = prof
@@ -84,7 +98,7 @@ def analyze(gray, spots, y_front, y_origin, x0=0, x1=1, n_lanes=0, thr=50):
         if prof.max() <= 0:
             continue
             
-        # 3. PEAK FINDER (distance=2 allows it to find peaks right next to each other)
+        # HIGH SENSITIVITY PEAK FINDER
         prom = max(1.5, (thr / 100.0) * prof.max())
         pk, _ = find_peaks(prof, prominence=prom, distance=2, threshold=1)
         
@@ -98,10 +112,9 @@ def analyze(gray, spots, y_front, y_origin, x0=0, x1=1, n_lanes=0, thr=50):
                             Rf=round((y_origin - (p + y_front)) / (y_origin - y_front), 3),
                             height=round(float(prof[p]), 1), area=round(float(area), 1)))
             
-            # Draw a separate box for every single peak found
             new_spots.append(dict(
                 x1=xl, x2=xr, 
-                y1=max(0, int(p + y_front) - 5), # Slightly smaller box height
+                y1=max(0, int(p + y_front) - 5), 
                 y2=min(gray.shape[0], int(p + y_front) + 5),
                 lane=int(lane)
             ))
@@ -116,5 +129,18 @@ def analyze(gray, spots, y_front, y_origin, x0=0, x1=1, n_lanes=0, thr=50):
 
     cols = ["lane", "peak_y", "Rf", "height", "area"]
     return spots, profiles, pd.DataFrame(res, columns=cols)
+
+def calibrate(results, standards):
+    if results.empty:
+        return results, None
+    main = (results.sort_values("area", ascending=False)
+            .drop_duplicates("lane").sort_values("lane").reset_index(drop=True))
+    std = main[main.lane.isin(list(standards))].copy()
+    std["conc"] = std.lane.map(standards).astype(float)
+    if len(std) < 2:
+        return main, None
+    fit = linregress(std.conc, std.area)
+    main["conc_calc"] = ((main.area - fit.intercept) / fit.slope).round(2)
+    return main, (fit, std)
 
 
