@@ -1,7 +1,25 @@
 import streamlit as st, cv2, numpy as np, pandas as pd, matplotlib.pyplot as plt
 from io import BytesIO
-# IMPORT the new detect_solvent_front function
-from densiq import detect_spots, analyze, calibrate, detect_solvent_front
+from densiq import detect_spots, analyze, calibrate
+
+# --- MOVED FUNCTION HERE TO PREVENT IMPORT ERROR ---
+def detect_solvent_front(gray):
+    """Auto-detects the solvent front / pencil line in the top 40% of the image."""
+    h, w = gray.shape
+    roi = gray[:int(h*0.40), :]
+    edges = cv2.Canny(roi, 50, 150, apertureSize=3)
+    lines = cv2.HoughLinesP(edges, 1, np.pi/180, threshold=50, minLineLength=w//4, maxLineGap=20)
+    
+    if lines is not None:
+        y_vals = []
+        for line in lines:
+            x1, y1, x2, y2 = line[0]
+            if abs(y2 - y1) < 10: 
+                y_vals.append(y1)
+        if y_vals:
+            return int(np.median(y_vals))
+    return int(h * 0.15)
+# ---------------------------------------------------
 
 st.set_page_config(page_title="DensiQ", layout="wide")
 st.title("DensiQ: HPTLC densitometry")
@@ -17,27 +35,21 @@ h, w = gray.shape
 sb = st.sidebar
 sb.header("Plate settings")
 
-# --- AUTO-DETECT SOLVENT FRONT LOGIC ---
 if 'y_front' not in st.session_state:
     st.session_state.y_front = int(h * 0.15)
 
 if sb.button("🎯 Auto-Detect Solvent Front"):
     st.session_state.y_front = detect_solvent_front(gray)
 
-# Update slider value from session state if button was pressed
 y_front = sb.slider("Solvent front (y px)", 0, h - 1, st.session_state.y_front)
-# ---------------------------------------
-
 y_origin = sb.slider("Origin (y px)", 0, h - 1, int(h * 0.90))
 x_rng = sb.slider("Plate x-range (px)", 0, w - 1, (int(w * 0.05), int(w * 0.95)))
 
-# Changed default threshold to 20 for better local contrast detection
 thr = sb.slider("Spot contrast threshold", 5, 100, 20, help="Lower = detect fainter spots")
 min_area = sb.slider("Min spot area (px2)", 5, 200, 15)
 n_lanes = sb.number_input("Number of lanes", 0, 30, 7)
 dark = sb.checkbox("Dark bands on light plate", value=True)
 
-# Image inversion for dark bands
 ana = 255 - gray if dark else gray
 
 spots = detect_spots(ana, y_front, y_origin, x_rng[0], x_rng[1], thr, min_area)
@@ -50,7 +62,6 @@ spots, profiles, results = analyze(ana, spots, y_front, y_origin,
 
 c1, c2 = st.columns(2)
 fig, ax = plt.subplots(figsize=(6, 5))
-# Display original gray image (not inverted) so user sees actual colors
 ax.imshow(gray, cmap="gray")
 
 for _, r in spots.iterrows():
@@ -101,3 +112,4 @@ with pd.ExcelWriter(buf, engine="openpyxl") as xw:
 d1, d2 = st.columns(2)
 d1.download_button("Download CSV", main.to_csv(index=False), "DensiQ_results.csv")
 d2.download_button("Download Excel", buf.getvalue(), "DensiQ_results.xlsx")
+
