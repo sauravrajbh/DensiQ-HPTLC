@@ -8,36 +8,30 @@ from scipy.stats import linregress
 SPOT_COLS = ["x1", "x2", "y1", "y2", "cx", "cy"]
 
 def detect_spots(gray, y0, y1, x0, x1, thr=50, min_area=60):
-    # Ensure uint8 for OpenCV
     roi = gray[y0:y1, x0:x1].astype(np.uint8)
 
-    # 1. Calculate local block size (must be odd).
-    # It looks at a neighborhood roughly the width of 1/4 of a lane.
-    lane_w = (x1 - x0) / 7 if (x1 - x0) > 0 else 50
-    block_size = max(15, int(lane_w * 1.5) | 1) # | 1 forces it to be odd
+    # 1. Top-Hat Transform (Finds bright spots on dark background)
+    # We use a HUGE kernel so it can wrap around even the biggest, blurriest bands.
+    k_size = max(51, int((x1 - x0) / 4) | 1) # Must be odd
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_size, k_size))
+    tophat = cv2.morphologyEx(roi, cv2.MORPH_TOPHAT, kernel)
 
-    # 2. ADAPTIVE THRESHOLDING
-    # This looks at local pixel neighborhoods. It is perfectly designed 
-    # for uneven backgrounds, shadows, and blurry diffuse bands.
-    # 'thr' slider is used as the constant 'C' (subtracted from mean).
-    # Higher thr = stricter detection (less spots).
-    mask = cv2.adaptiveThreshold(
-        roi, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
-        cv2.THRESH_BINARY, block_size, max(2, int(thr/2))
-    )
+    # 2. Slight blur to remove noise
+    tophat = cv2.GaussianBlur(tophat, (5, 5), 0)
 
-    # 3. Cleanup
-    # Open removes tiny dust specks. Close merges broken bands together.
+    # 3. Threshold using your slider
+    _, mask = cv2.threshold(tophat, thr, 255, cv2.THRESH_BINARY)
+
+    # 4. Cleanup and connect broken bands
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-    
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)) # Big close to merge bands
+
     cnts, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
     rows = []
     for c in cnts:
         x, y, bw, bh = cv2.boundingRect(c)
-        # Filter out tiny specks and massive edge artifacts
-        if min_area <= bw * bh <= (roi.shape[0] * roi.shape[1] * 0.5): 
+        if bw * bh >= min_area:
             pad = 2
             rows.append(dict(
                 x1=max(0, x + x0 - pad), x2=min(gray.shape[1], x + bw + x0 + pad),
