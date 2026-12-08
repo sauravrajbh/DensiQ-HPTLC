@@ -80,7 +80,3 @@ def calibrate(results, standards):
     fit = linregress(std.conc, std.area)
     main["conc_calc"] = ((main.area - fit.intercept) / fit.slope).round(2)
     return main, (fit, std)
-        return True, f"OK: {REFERENCE} found at Rf {hit.Rf.iloc[0]:.2f} (expected {c} +/- {t})"
-    near = results.iloc[(results.Rf - c).abs().argsort().iloc[0]]
-    return False, (f"WARNING: no peak at {REFERENCE} Rf {c} +/- {t}. "
-                   f"Nearest is {near.Rf:.2f} - check origin/front calibration.")
