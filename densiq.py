@@ -176,8 +176,3 @@ def reference_check(results):
     near = results.iloc[(results.Rf - c).abs().argsort().iloc[0]]
     return False, (f"WARNING: no peak at {REFERENCE} Rf {c} +/- {t}. "
                    f"Nearest is {near.Rf:.2f} - check origin/front calibration.")
-
-        return main, None
-    fit = linregress(std.conc, std.area)
-    main["conc_calc"] = ((main.area - fit.intercept) / fit.slope).round(2)
-    return main, (fit, std)
