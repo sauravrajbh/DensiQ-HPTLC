@@ -52,3 +52,30 @@ c2.subheader("Densitograms"); c2.pyplot(fig2)
 
 st.subheader("Peak areas and Rf")
 st.dataframe(results, use_container_width=True)
+
+st.subheader("Calibration: enter standard concentrations")
+lanes = sorted(profiles.keys())
+ed = st.data_editor(pd.DataFrame({"lane": lanes, "standard_conc": [np.nan] * len(lanes)}),
+                    disabled=["lane"], hide_index=True)
+standards = {int(r.lane): float(r.standard_conc) for r in ed.itertuples() if pd.notna(r.standard_conc)}
+main, cal = calibrate(results, standards)
+if cal:
+    fit, std = cal
+    fig3, ax3 = plt.subplots(figsize=(5, 4))
+    ax3.scatter(std.conc, std.area)
+    xx = np.linspace(std.conc.min(), std.conc.max(), 50)
+    ax3.plot(xx, fit.slope * xx + fit.intercept)
+    ax3.set_xlabel("Concentration"); ax3.set_ylabel("Peak area")
+    ax3.set_title(f"y = {fit.slope:.2f}x + {fit.intercept:.2f}, R2 = {fit.rvalue**2:.4f}")
+    st.pyplot(fig3)
+else:
+    st.info("Enter at least 2 standard concentrations to get a calibration curve.")
+st.dataframe(main, use_container_width=True)
+
+buf = BytesIO()
+with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+    results.to_excel(xw, sheet_name="Peaks", index=False)
+    main.to_excel(xw, sheet_name="Summary", index=False)
+d1, d2 = st.columns(2)
+d1.download_button("Download CSV", main.to_csv(index=False), "DensiQ_results.csv")
+d2.download_button("Download Excel", buf.getvalue(), "DensiQ_results.xlsx")
