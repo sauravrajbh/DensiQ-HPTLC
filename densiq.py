@@ -72,20 +72,21 @@ def analyze(gray, spots, y_front, y_origin, x0=0, x1=1, n_lanes=0, thr=50):
         xr = max(xr, xl + 1)
         prof = gray[int(y_front):int(y_origin), xl:xr].astype(float).mean(axis=1)
         
-        if len(prof) > 11:
-            prof = savgol_filter(prof, 11, 3)
+        # 1. LIGHTER SMOOTHING (So we don't erase the gaps between bands)
+        if len(prof) > 5:
+            prof = savgol_filter(prof, 5, 2)
             
-        # NEW BASELINE CORRECTION (This stops the peaks from merging!)
-        baseline = grey_opening(prof, size=max(31, len(prof) // 8))
+        # 2. SMALLER BASELINE WINDOW (So it follows the tight valleys)
+        baseline = grey_opening(prof, size=15)
         prof = np.clip(prof - baseline, 0, None)
         profiles[lane] = prof
         
         if prof.max() <= 0:
             continue
             
-        # NEW PEAK FINDER (Distance=5 forces it to split close bands)
+        # 3. PEAK FINDER (distance=2 allows it to find peaks right next to each other)
         prom = max(1.5, (thr / 100.0) * prof.max())
-        pk, _ = find_peaks(prof, prominence=prom, distance=5, threshold=1)
+        pk, _ = find_peaks(prof, prominence=prom, distance=2, threshold=1)
         
         if len(pk) == 0:
             continue
@@ -97,10 +98,11 @@ def analyze(gray, spots, y_front, y_origin, x0=0, x1=1, n_lanes=0, thr=50):
                             Rf=round((y_origin - (p + y_front)) / (y_origin - y_front), 3),
                             height=round(float(prof[p]), 1), area=round(float(area), 1)))
             
+            # Draw a separate box for every single peak found
             new_spots.append(dict(
                 x1=xl, x2=xr, 
-                y1=max(0, int(p + y_front) - 6), 
-                y2=min(gray.shape[0], int(p + y_front) + 6),
+                y1=max(0, int(p + y_front) - 5), # Slightly smaller box height
+                y2=min(gray.shape[0], int(p + y_front) + 5),
                 lane=int(lane)
             ))
             
@@ -114,4 +116,5 @@ def analyze(gray, spots, y_front, y_origin, x0=0, x1=1, n_lanes=0, thr=50):
 
     cols = ["lane", "peak_y", "Rf", "height", "area"]
     return spots, profiles, pd.DataFrame(res, columns=cols)
+
 
