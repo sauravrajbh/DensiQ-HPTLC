@@ -79,5 +79,5 @@ def calibrate(results, standards):
         return main, None
     fit = linregress(std.conc, std.area)
     main["conc_calc"] = ((main.area - fit.intercept) / fit.slope).round(2)
-    return main, (fit, std
+    return main, (fit, std)
 
